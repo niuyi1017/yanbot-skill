@@ -138,14 +138,9 @@
 
     let version;
     let requestId = 0;
-    const read = async (tool, params) => {
-      const releaseId = version?.releaseId;
-      if (!releaseId) throw new Error('尚未获得招生版本，请刷新后重试');
-      const data = await YB.callTool(tool, { ...params, releaseId });
-      if (data.releaseId !== releaseId) throw Object.assign(new Error('数据已更新'), { statusCode: 409 });
-      return data;
-    };
-    const stamp = () => [version.releaseId,version.source,version.updatedAt?.slice(0,10)].filter(Boolean).join(' · ');
+    const read = (tool, params) => YB.readAdmission(version, tool, params);
+    const stamp = () => version.legacy ? '历年院校数据' :
+      [version.releaseId,version.source,version.updatedAt?.slice(0,10)].filter(Boolean).join(' · ');
 
     const SCORE_COLS = [
       { key: 'schoolName', label: '学校', fmt: v => YB.esc(v) },
@@ -183,7 +178,9 @@
       try {
         const data = await read('query_school_data_records', args);
         if (ticket !== requestId) return;
-        document.getElementById('sc-count').textContent = stamp() + ' · ' + data.year + ' 年录取 · ' + (version.defaultCatalogYear || '暂无') + ' 年计划 · 共 ' + data.count + ' 条';
+        const plan = version.defaultCatalogYear ? ' · ' + version.defaultCatalogYear + ' 年计划' : '';
+        const year = data.year ? ' · ' + data.year + ' 年录取' : '';
+        document.getElementById('sc-count').textContent = stamp() + year + plan + ' · 共 ' + data.count + ' 条';
         const rows = data.list.map(r => ({
           schoolName: r.school.name, level: r.school.tags?.join(' / '), subjectName: r.major.name,
           subjectCode: r.major.code, department: r.department, year: r.year, studyForm: r.studyForm,
@@ -191,7 +188,8 @@
           adjustedAdmissions: r.adjustment.admissionCount, lowestScore: r.firstChoice.admissionScores.lowest,
           averageScore: r.firstChoice.admissionScores.average, highestScore: r.firstChoice.admissionScores.highest
         }));
-        YB.renderTable(el, rows, SCORE_COLS, {
+        const columns = version.legacy ? SCORE_COLS.filter(col => col.key !== 'plannedCount') : SCORE_COLS;
+        YB.renderTable(el, rows, columns, {
           sortBy: sc.sortBy, sortOrder: sc.sortOrder,
           emptyMsg: '未找到符合条件的分数线数据',
           onSort(key) {
@@ -286,15 +284,18 @@
       requestId++;
       adjustmentRequest++;
       sc.page = 1;
+      version = null;
+      document.getElementById('sc-btn').disabled = true;
+      document.getElementById('adj-btn').disabled = true;
       for (const id of ['sc-results','sc-count','sc-pagination','adj-results','adj-count','adj-dist']) {
         document.getElementById(id).textContent = '';
       }
       try {
-        version = await YB.callTool('get_admission_data_version', {});
+        version = await YB.admissionVersion();
         for (const [id, choices, selected] of [
           ['sc-year', version.availableYears, sc.year || version.defaultYear],
           ['adj-year', version.availableYears, adj.year],
-          ['sc-level', version.schoolLevels, sc.level]
+          ['sc-level', version.schoolLevels || [], sc.level]
         ]) {
           const select = document.getElementById(id);
           select.options.length = 1;
@@ -302,6 +303,8 @@
           select.value = selected || '';
         }
         sc.year = document.getElementById('sc-year').value;
+        sc.level = document.getElementById('sc-level').value;
+        adj.year = document.getElementById('adj-year').value;
         document.getElementById('sc-btn').disabled = false;
         document.getElementById('adj-btn').disabled = false;
         if (tab === 'adj') return runAdjQuery(false);

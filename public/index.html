@@ -93,7 +93,7 @@ YB.pollStatus(document.getElementById('badge'), loadData);
 async function loadData() {
   const [r1, r2, r4] = await Promise.allSettled([
     YB.callTool('query_feeds',         { pageSize: 1 }),
-    YB.callTool('get_admission_data_version', {}),
+    YB.admissionVersion(),
     YB.callTool('query_feeds', {
       pageSize: 8, sortBy: 'isoDate', sortOrder: 'desc',
       fields: ['_id','title','link','isoDate','tags','feedMeta'],
@@ -101,9 +101,9 @@ async function loadData() {
   ]);
 
   if (r1.status === 'fulfilled') setStatEl('stat-feeds',  r1.value.pagination.total);
-  if (r2.status === 'fulfilled' && r2.value.releaseId) {
+  if (r2.status === 'fulfilled') {
     setStatEl('stat-scores', r2.value.availableYears.length);
-    setStatEl('stat-adj', r2.value.catalogYears.length);
+    if (!r2.value.legacy) setStatEl('stat-adj', r2.value.catalogYears.length);
   }
 
   const el = document.getElementById('latest-feeds');

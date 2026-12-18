@@ -9,7 +9,11 @@ description: "用户要查中国考研院校和专业、历年复试或录取分
 
 ## 招生数据版本
 
-查询招生、录取和调剂统计时先调用 `get_admission_data_version`。各页和详情都传同一 `releaseId`，只合并同一 `programId` 的记录。遇到 409 时丢弃这轮数据，重取版本并从第一页开始。回答注明实际使用的来源、更新时间、录取年和招生年。缺失值保持未知，不从旧数据补空。不得查询或还原个人成绩和去向。
+查询招生、录取和调剂统计时先调用 `get_admission_data_version`。
+
+- 返回正式版本时，按下表查询。各页和详情都传同一 `releaseId`，只合并同一 `programId` 的记录。
+- 仅当返回 `legacy: true` 且 `releaseId: null` 时，使用原有院校和调剂汇总工具，每次传 `legacy: true`，不传 `releaseId`。先用 `get_school_data_meta` 的 `years` 确认录取年份，再按年查 `query_school_data_records`，用记录 ID 查详情及分数段。对比时对齐院校、院系、专业和学习方式。目录用 `query_admission_catalogs` 和 `get_admission_catalog_detail`，历史调剂用 `aggregate_adjustments`。此时跳过下表中需要新版专业分组或流向的工具。
+- 发生 409 或结果版本不匹配时丢弃这轮数据，重取版本并从第一页开始。请求失败或版本缺失时说明暂时无法核实。回答注明实际提供的来源、更新时间、录取年和招生年。缺失值保持未知，不从旧数据补空。不得查询或还原个人成绩和去向。
 
 ## 选择查询路径
 
