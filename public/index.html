@@ -32,7 +32,7 @@
   <!-- Hero -->
   <div class="hero">
     <div class="hero-title">研<em>bot</em></div>
-    <div class="hero-sub">考研数据平台 · 资讯、分数线、调剂记录一站查询</div>
+    <div class="hero-sub">考研数据平台 · 资讯、分数线、调剂汇总一站查询</div>
   </div>
 
   <!-- Stats -->
@@ -43,11 +43,11 @@
     </div>
     <div class="stat-item">
       <div class="stat-value" id="stat-scores">—</div>
-      <div class="stat-label">录取分数线</div>
+      <div class="stat-label">录取数据覆盖年份数</div>
     </div>
     <div class="stat-item">
       <div class="stat-value" id="stat-adj">—</div>
-      <div class="stat-label">调剂记录</div>
+      <div class="stat-label">招生目录覆盖年份数</div>
     </div>
   </div>
 
@@ -66,7 +66,7 @@
         <a href="data.html" class="nav-card">
           <div class="nav-card-icon">📊</div>
           <div class="nav-card-title">数据查询</div>
-          <div class="nav-card-desc">查询历年录取分数线（最低分/均分/招生人数）及调剂录取记录，支持分数分布统计</div>
+          <div class="nav-card-desc">查询历年录取分数线（最低分/均分/招生人数）及调剂汇总，支持分数分布统计</div>
           <div class="nav-card-arrow">去查询 →</div>
         </a>
       </div>
@@ -91,10 +91,9 @@
 YB.pollStatus(document.getElementById('badge'), loadData);
 
 async function loadData() {
-  const [r1, r2, r3, r4] = await Promise.allSettled([
+  const [r1, r2, r4] = await Promise.allSettled([
     YB.callTool('query_feeds',         { pageSize: 1 }),
-    YB.callTool('query_school_scores', { pageSize: 1 }),
-    YB.callTool('query_adjustments',   { pageSize: 1 }),
+    YB.callTool('get_admission_data_version', {}),
     YB.callTool('query_feeds', {
       pageSize: 8, sortBy: 'isoDate', sortOrder: 'desc',
       fields: ['_id','title','link','isoDate','tags','feedMeta'],
@@ -102,8 +101,10 @@ async function loadData() {
   ]);
 
   if (r1.status === 'fulfilled') setStatEl('stat-feeds',  r1.value.pagination.total);
-  if (r2.status === 'fulfilled') setStatEl('stat-scores', r2.value.pagination.total);
-  if (r3.status === 'fulfilled') setStatEl('stat-adj',    r3.value.pagination.total);
+  if (r2.status === 'fulfilled' && r2.value.releaseId) {
+    setStatEl('stat-scores', r2.value.availableYears.length);
+    setStatEl('stat-adj', r2.value.catalogYears.length);
+  }
 
   const el = document.getElementById('latest-feeds');
   if (r4.status === 'fulfilled') {

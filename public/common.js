@@ -46,7 +46,11 @@
       body: JSON.stringify({ tool, args }),
     });
     const json = await res.json();
-    if (!json.ok) throw new Error(json.error);
+    if (!json.ok || json.data?.error) {
+      throw Object.assign(new Error(json.error || json.data?.error || '数据查询失败'), {
+        statusCode: json.data?.statusCode || json.data?.code
+      });
+    }
     return json.data;
   };
 
@@ -81,13 +85,12 @@
   };
 
   YB.formatScore = function (v) {
-    if (v == null || v === 0 || v === '') return '—';
-    return String(v);
+    if (v == null || v === '') return '—';
+    return YB.esc(v);
   };
 
   YB.formatNum = function (v) {
     if (v == null || v === '' ) return '—';
-    if (v === 0) return '—';
     if (v === '*') return '*';
     return Number(v).toLocaleString('zh-CN');
   };
