@@ -46,8 +46,38 @@
       body: JSON.stringify({ tool, args }),
     });
     const json = await res.json();
-    if (!json.ok) throw new Error(json.error);
+    if (!json.ok || json.data?.error) {
+      throw Object.assign(new Error(json.error || json.data?.error || '数据查询失败'), {
+        statusCode: json.data?.statusCode || json.data?.code
+      });
+    }
     return json.data;
+  };
+
+  const legacy = data => data?.legacy === true && data.releaseId === null;
+  const published = data => data?.legacy !== true && /^R[1-9]\d*$/.test(data?.releaseId);
+
+  YB.readAdmission = async function (version, tool, params = {}) {
+    if (!legacy(version) && !published(version)) throw new Error('尚未取得有效的招生数据版本');
+    const pin = legacy(version) ? { legacy: true } : { releaseId: version.releaseId };
+    const data = await YB.callTool(tool, { ...params, ...pin });
+    if (legacy(version) ? !legacy(data) : !published(data) || data.releaseId !== version.releaseId) {
+      throw Object.assign(new Error('招生数据已更新'), { statusCode: 409 });
+    }
+    return data;
+  };
+
+  YB.admissionVersion = async function (retry = true) {
+    const meta = await YB.callTool('get_admission_data_version', {});
+    if (published(meta)) return meta;
+    if (!legacy(meta)) throw new Error('招生版本暂不可用，请稍后重试');
+    try {
+      const previous = await YB.readAdmission(meta, 'get_school_data_meta');
+      return { ...previous, availableYears: previous.years, catalogYears: [] };
+    } catch (error) {
+      if (retry && error.statusCode === 409) return YB.admissionVersion(false);
+      throw error;
+    }
   };
 
   YB.pollStatus = function (badgeEl, onReady) {
@@ -81,13 +111,12 @@
   };
 
   YB.formatScore = function (v) {
-    if (v == null || v === 0 || v === '') return '—';
-    return String(v);
+    if (v == null || v === '') return '—';
+    return YB.esc(v);
   };
 
   YB.formatNum = function (v) {
     if (v == null || v === '' ) return '—';
-    if (v === 0) return '—';
     if (v === '*') return '*';
     return Number(v).toLocaleString('zh-CN');
   };

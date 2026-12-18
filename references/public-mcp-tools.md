@@ -4,6 +4,21 @@
 
 常见列表通过 `page` 翻页。新版院校专业分数和研招网目录使用 `pageNo`。需要完整结果时按返回的分页字段继续读取，有意只取部分时说明覆盖范围。
 
+## 招生数据库
+
+先读取 `get_admission_data_version`。返回正式 `releaseId` 时，以下查询和兼容工具均固定该版本。遇到 409 重新读取元数据，从第一页重新查。缺失人数保留空值，招生计划与历史录取分别列示。
+
+仅当元数据明确返回 `legacy: true`、`releaseId: null` 时，跳过下表中依赖新版的五个工具。先用 `get_school_data_meta` 取得 `years`，按下文的院校录取、研招网目录和调剂汇总查询。每次调用这些兼容工具都带上 `legacy: true`，不传 `releaseId`。接口错误或未返回版本不能作为切换到旧库的依据。
+
+| 工具 | 用途和关键参数 |
+| --- | --- |
+| `get_admission_data_version` | 读取录取年份、目录年份、来源、更新时间和版本。 |
+| `query_admission_programs` | 用 `pageNo`、`pageSize`（最多 50）分页。`year` 为录取年，`catalogYear` 为招生年。`subjectCodes` 必须在同一考试组合内匹配。 |
+| `get_program_history` | 用 `programId` 查跨年一志愿和调剂统计。 |
+| `get_program_details` | 用 `programId`、`catalogYear`、`year` 查方向、科目组合、计划与分数段。 |
+| `compare_admission_programs` | `programIds` 为 2 至 4 个不同分组的标识数组。 |
+| `get_adjustment_flow` | 用 `schoolCode`、`subjectCode` 和可选 `year` 查院校流向汇总。院系过滤只作用于调入。 |
+
 ## 院校资料
 
 | 工具 | 用途和关键参数 |
@@ -50,11 +65,10 @@
 
 判断公告是否适用时，核对发布单位、招生年份、院系专业及适用条件。保留原文链接，区分已核验的公告和待核验线索。范围较广的当前调剂查询可先检索调剂公告，结合已知院校定位来源后再读正文。
 
-## 历史调剂录取样本
+## 历史调剂汇总
 
 | 工具 | 用途和关键参数 |
 | --- | --- |
-| `query_adjustments` | 按 `year` 或 `yearFrom` / `yearTo`、`targetSubjectCode`、`targetSchoolCode`、`sourceSchoolCode`、`adjustmentType`、`minScore` / `maxScore` 查历史录取样本。 |
 | `aggregate_adjustments` | 用 `groupBy` 统计样本，如 `targetSchool`、`targetSubject`、`year`、`scoreRange`。可选 `metrics` 如 `count`、`avgScore`、`minScore`、`maxScore`。 |
 | `get_adjustment_schema` | 查看调剂样本的筛选、排序、聚合和字段定义。 |
 | `list_adjustment_years` | 确认调剂样本覆盖的历史年份。 |
@@ -63,16 +77,16 @@
 
 当前机会和报考资格以适用公告为依据。历史样本用于说明往年去向、分数和样本量，概率与当前缺额需要另外的证据。
 
-## 旧版专业分数和聚合
+## 兼容专业分数和聚合
 
-新版未覆盖目标记录，或确实需要旧版字段和聚合时使用。将口径不同的数据分列，并说明使用了旧版记录。
+仅供兼容字段和聚合使用，缺失字段不要用旧数据填补。
 
 | 工具 | 用途和关键参数 |
 | --- | --- |
-| `query_school_scores` | 按 `year` 或 `yearFrom` / `yearTo`、`schoolCode`、`subjectCode`、`college`、`studyForm` 查旧版专业分数与人数。 |
-| `aggregate_school_scores` | 聚合旧版分数记录。必填 `groupBy` 支持 `schoolCode`、`subjectCode`、`province`、`level`、`year`，可用 `metrics` 选择指标。 |
-| `get_school_score_schema` | 查看旧版分数的筛选、排序、字段裁剪和聚合定义。 |
-| `list_score_years` | 列出旧版分数覆盖的年份。 |
-| `list_score_provinces` | 获取旧版分数的省份代码和名称，可传 `year`。 |
-| `list_score_levels` | 获取旧版分数的院校层次值，可传 `year`。 |
-| `list_score_study_forms` | 获取旧版分数的学习方式，可传 `year`。 |
+| `query_school_scores` | 按 `year` 或 `yearFrom` / `yearTo`、`schoolCode`、`subjectCode`、`college`、`studyForm` 查兼容专业分数与人数。 |
+| `aggregate_school_scores` | 聚合兼容分数记录。必填 `groupBy` 支持 `schoolCode`、`subjectCode`、`province`、`level`、`year`，可用 `metrics` 选择指标。 |
+| `get_school_score_schema` | 查看兼容分数的筛选、排序、字段裁剪和聚合定义。 |
+| `list_score_years` | 列出兼容分数覆盖的年份。 |
+| `list_score_provinces` | 获取兼容分数的省份代码和名称，可传 `year`。 |
+| `list_score_levels` | 获取兼容分数的院校层次值，可传 `year`。 |
+| `list_score_study_forms` | 获取兼容分数的学习方式，可传 `year`。 |

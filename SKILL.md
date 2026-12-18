@@ -7,16 +7,24 @@ description: "用户要查中国考研院校和专业、历年复试或录取分
 
 收到考研数据查询或基于数据的择校、调剂分析请求时，直接使用当前会话已挂载的研Bot MCP。下文使用 MCP 注册的工具名，调用时以客户端实际显示的名称和参数定义为准。[公开工具速查](references/public-mcp-tools.md)提供各工具的用途和数据口径。
 
+## 招生数据版本
+
+查询招生、录取和调剂统计时先调用 `get_admission_data_version`。
+
+- 返回正式版本时，按下表查询。各页和详情都传同一 `releaseId`，只合并同一 `programId` 的记录。
+- 仅当返回 `legacy: true` 且 `releaseId: null` 时，使用原有院校和调剂汇总工具，每次传 `legacy: true`，不传 `releaseId`。先用 `get_school_data_meta` 的 `years` 确认录取年份，再按年查 `query_school_data_records`，用记录 ID 查详情及分数段。对比时对齐院校、院系、专业和学习方式。目录用 `query_admission_catalogs` 和 `get_admission_catalog_detail`，历史调剂用 `aggregate_adjustments`。此时跳过下表中需要新版专业分组或流向的工具。
+- 发生 409 或结果版本不匹配时丢弃这轮数据，重取版本并从第一页开始。请求失败或版本缺失时说明暂时无法核实。回答注明实际提供的来源、更新时间、录取年和招生年。缺失值保持未知，不从旧数据补空。不得查询或还原个人成绩和去向。
+
 ## 选择查询路径
 
 | 用户想知道什么 | 查询流程 |
 | --- | --- |
 | 院校资料、学校代码或某地有哪些院校 | 用 `query_schools` 按名称或条件查院校。需要详情时，从结果取得标识或学校代码后调用 `get_school_detail`。 |
-| 「杭电计算机近三年最低录取分和录取人数」 | 优先用 `query_school_data_records` 按院校、专业、院系、学习方式和年份定位记录，再以记录 ID 用 `get_school_data_record_detail` 查跨年数据。需要一志愿录取分布时用 `get_school_data_score_ranges`。年份范围或数据覆盖不清楚时用 `get_school_data_meta`。新版缺少目标记录或字段时用 `query_school_scores` 补查同口径数据，并标注采用的旧版来源。 |
-| 「2027 年有哪些全日制专业考 408 和数学一」 | 用 `query_admission_catalogs` 按目标招生年、学习方式和科目代码筛选，从结果取得 `programKey`，再用 `get_admission_catalog_detail` 核对完整科目组合、方向、备注和原始来源。目标年份无覆盖时查 `get_admission_catalog_meta` 确认可用年份，共享计划按 `sharedKey` 去重。 |
-| 「350 分，杭电和南昌大学的计算机怎么选」 | 先对齐专业代码、院系、学习方式、考试口径和历史年份，查询两校的复试、录取和人数数据。再查目标年份招生目录和相关公告，核对考试科目、资格限制及计划变化后给出建议。专业或报考条件影响结论时，用一次聚焦追问补齐。 |
+| 「杭电计算机近三年最低录取分和录取人数」 | 使用 `query_admission_programs` 按院校、专业、院系、学习方式定位 `programId`，再用 `get_program_history` 查询各年录取，`get_program_details` 核实分数段。 |
+| 「2027 年有哪些全日制专业考 408 和数学一」 | 用 `query_admission_programs` 指定 `catalogYear`、学习方式和 `subjectCodes`，再用 `get_program_details` 核对每个方向的完整科目组合和招生计划。共享计划只计一次。 |
+| 「350 分，杭电和南昌大学的计算机怎么选」 | 先对齐专业代码、院系、学习方式、考试口径和历史年份，用 `compare_admission_programs` 对比 2 至 4 个专业分组的复试、录取和人数数据。再查目标年份招生目录和相关公告，核对考试科目、资格限制及计划变化后给出建议。专业或报考条件影响结论时，用一次聚焦追问补齐。 |
 | 「山东大学最近发复试通知了吗」 | 已知院校时，先用 `list_feed_tasks` 按校定位采集任务，再用 `query_feeds` 按任务、主题和时间查资讯。查询综合考研动态时可直接按主题和时间筛选研Bot收录的资讯。拟引用的公告用 `get_feed_detail` 获取正文与原文链接。 |
-| 「今年 340 分能调剂到哪」或「去年哪些学校收过调剂」 | 当年机会走公告路径。已知院校时用 `list_feed_tasks` 定位，范围较宽时用 `query_feeds` 按调剂主题、时间及已有条件查找，再逐条核验公告正文和适用范围。往年样本和统计分别用 `query_adjustments`、`aggregate_adjustments`，作为历史参照。 |
+| 「今年 340 分能调剂到哪」或「去年哪些学校收过调剂」 | 当年机会走公告路径。已知院校时用 `list_feed_tasks` 定位，范围较宽时用 `query_feeds` 按调剂主题、时间及已有条件查找，再逐条核验公告正文和适用范围。用 `aggregate_adjustments` 查历史汇总，`get_adjustment_flow` 查流入和流出院校分布。 |
 
 ## 执行和回答
 
