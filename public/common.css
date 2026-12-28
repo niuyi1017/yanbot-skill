@@ -119,6 +119,8 @@ body {
 }
 
 /* ── Layout ── */
+[hidden] { display: none !important; }
+
 .container {
   max-width: 1120px;
   margin: 0 auto;
@@ -757,4 +759,30 @@ tbody tr:hover td {
   .tab-bar {
     width: 100%;
   }
+}
+
+.auth-panel {
+  width: min(520px, calc(100% - 2rem));
+  margin: clamp(4rem, 15vh, 12rem) auto 2rem;
+  display: grid;
+  gap: 1rem;
+  padding: 2rem;
+  border-radius: 18px;
+  background: white;
+  border: 1px solid var(--c-border);
+}
+.auth-panel strong { font-size: 1.4rem; }
+.auth-panel span { color: var(--c-muted); }
+.auth-panel div { display: flex; gap: .5rem; flex-wrap: wrap; }
+.auth-panel.authorized {
+  width: 100%; margin: 0; border-radius: 0; padding: .5rem 2rem;
+  display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; font-size: .85rem;
+}
+.auth-panel.authorized strong { font-size: inherit; }
+.auth-panel.authorized div { margin-left: auto; }
+@media (max-width: 640px) {
+  .page-header { flex-wrap: wrap; height: auto; padding: .6rem 1rem; gap: .25rem; }
+  .header-nav { order: 3; flex-basis: 100%; }
+  .auth-panel.authorized { padding: .5rem 1rem; }
+  .auth-panel.authorized div { margin-left: 0; }
 }
