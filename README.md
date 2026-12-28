@@ -1,6 +1,8 @@
 # 研Bot Skill
 
-用自然语言查询中国考研院校、历年复试和录取数据、研招网招生目录、院校公告和历史调剂样本。接入公开研Bot MCP 后，可以对比候选院校，按考试口径和招生年份核对条件。
+用自然语言查询中国考研院校、历年复试和录取数据、研招网招生目录、院校公告和历史调剂样本。使用研Bot官网账号授权后，可以按获准范围对比院校，核对考试口径和招生年份。
+
+**已有连接保留原地址 `https://api.yanbot.tech/mcp`，启用新版服务后须重新授权。** 在客户端手动选择登录，在系统浏览器中确认研Bot官网、应用名称、当前账号和需要的权限。无需安装教师工作台。请勿在对话或配置文件中填写密码、验证码、Cookie 或令牌。
 
 ## 直接提问
 
@@ -20,21 +22,21 @@
 
 > 帮我把 https://github.com/niuyi1017/yanbot-skill 安装到当前客户端识别的技能目录，文件夹名为 yanbot-skill，保留完整仓库结构。请确认客户端能发现该 Skill，并使用现有研Bot MCP 连接。如果我还没有接入，请按 references/mcp-setup.md 配置。
 
-已有 Git 克隆可在技能目录运行 `git pull --ff-only`。通过复制或导入安装时，更新整个技能目录中的发行文件，至少包含 `SKILL.md`、`references/`、`scripts/`、`server.js` 和 `public/`。保留 `public/user/` 中的自定义页面。刷新客户端或打开一个新会话来验证新版技能。
+已有 Git 克隆可在技能目录运行 `git pull --ff-only`。通过复制或导入安装时，更新整个技能目录中的发行文件，至少包含 `SKILL.md`、`references/`、`scripts/`、`server.js`、`oauth-client.js` 和 `public/`。保留 `public/user/` 中的自定义页面。刷新客户端或打开一个新会话来验证新版技能。
 
 ## 检查技能与 MCP
 
 1. 在客户端技能列表确认 `yanbot-skill` 可用。可以先显式选择 Skill，验证客户端能读取它。
-2. 在客户端的工具列表确认研Bot MCP 已启用。首次接入或要修复连接时，按平台阅读 [MCP 接入与配置](references/mcp-setup.md)。
-3. 新建会话，直接发送上面的择校问题。查看客户端记录，确认它加载了 Skill 并查询了分数、招生目录和公告。日常查询沿用已配置的连接。
+2. 对照[官网接入页](https://website.yanbot.tech/?mcp=1)，按平台阅读 [MCP 接入与配置](references/mcp-setup.md)，确认客户端支持 OAuth、已登记并完成官网授权。旧版请先升级。可以在官网拒绝授权，后续需要时再从客户端登录。切换账号前断开旧连接，在[官网应用管理](https://website.yanbot.tech/?apps=1)撤销旧授权。
+3. 确认当前会话列出获准工具并完成一次真实查询，例如按学校代码 `10335` 查询院校。可运行 `python3 scripts/check_yanbot_mcp.py` 辅助检查配置和网络。未认证的 HTTP 401 只表示入口要求授权，脚本无法替其他客户端验证登录。
 
 ## 本地仪表盘
 
-可以在技能目录运行 `node server.js`，然后打开 `http://localhost:3000`。启动方式和自定义页面开发见 [Dashboard 和自定义页面](references/dashboard.md)。
+在技能目录运行 `node server.js`，用系统浏览器打开 [本机仪表盘](http://127.0.0.1:3000/)，点击「前往研Bot授权」。仪表盘使用单独的客户端，授权凭证仅保存在 Node 进程内存中，重启后需要再授权。启动、退出、切换账户和自定义页面见 [Dashboard 和自定义页面](references/dashboard.md)。
 
 ## 工具维护
 
-[公开工具速查](references/public-mcp-tools.md)记录外部 Agent 可调用的公开只读工具。公开工具发布时，以目标环境 MCP 的分页 `tools/list` 核对工具名称和正文所用的参数。新增、改名或修改参数时，同步检查根目录技能、速查表和 [触发验收用例](evals/trigger-cases.md)。
+[授权工具速查](references/public-mcp-tools.md)记录外部 Agent 可申请的只读工具。发布时，以获授权会话的分页 `tools/list` 核对工具名称和参数。新增、改名或修改参数时，同步检查根目录技能、速查表和 [触发验收用例](evals/trigger-cases.md)。本地测试使用 `node --test scripts/dashboard.test.js`（Node 20+）和 `python3 scripts/test_check_yanbot_mcp.py`，外部服务使用测试替身。
 
 ## License
 

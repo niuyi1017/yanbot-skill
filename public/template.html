@@ -25,12 +25,12 @@
     </nav>
     <div class="header-right">
       <!-- ② 连接状态徽章（必须保留，pollStatus 会更新它） -->
-      <span id="badge" class="badge connecting">连接中…</span>
+      <span id="badge" class="badge connecting">检查授权…</span>
     </div>
   </header>
 
   <!-- ③ 主体内容 -->
-  <div class="container">
+  <div class="container" hidden>
 
     <div class="page-title" style="margin-bottom:1.5rem">我的页面</div>
 
@@ -74,7 +74,8 @@
       const keyword = document.getElementById('keyword-input').value.trim() || undefined;
 
       try {
-        /* ⑥ 调用 MCP 工具：tool 名称参见 common.js YB.callTool 注释 */
+        /* ⑥ 仅使用本次授权的工具，见 references/public-mcp-tools.md */
+        if (!YB.hasTool('query_feeds')) return YB.showEmpty(el, '本次授权不包含公告查询');
         const data = await YB.callTool('query_feeds', {
           keyword,
           page,
@@ -85,7 +86,7 @@
 
         /* ⑦ 渲染表格 */
         YB.renderTable(el, data.list, [
-          { key: 'title', label: '标题', fmt: (v, row) => `<a href="${YB.esc(row.link || '#')}" target="_blank" rel="noopener">${YB.esc(v)}</a>` },
+          { key: 'title', label: '标题', fmt: (v, row) => `<a href="${YB.link(row.link)}" target="_blank" rel="noopener">${YB.esc(v)}</a>` },
           { key: 'isoDate', label: '发布时间', fmt: v => YB.formatDate(v), sortKey: 'isoDate' },
         ], {
           sortBy: currentSortBy,

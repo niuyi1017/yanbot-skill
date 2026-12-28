@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-check_yanbot_mcp.py
-Verify that the Yanbot MCP server is correctly configured and reachable across platforms.
-Supports: WorkBuddy, Claude Desktop, Cursor, Windsurf, Cline (VS Code),
-          VS Code Copilot, Trae IDE.
-"""
+"""Check local configuration, anonymous challenge and optional dashboard receipts separately."""
 
+import argparse
+import time
+import urllib.error
+import urllib.request
 import json
 import sys
 import os
@@ -14,7 +13,7 @@ import io
 from pathlib import Path
 
 # Fix Windows console encoding
-if sys.platform == "win32":
+if __name__ == "__main__" and sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
@@ -29,7 +28,6 @@ def get_platform_configs():
 
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA", str(HOME / "AppData" / "Roaming"))
-        localappdata = os.environ.get("LOCALAPPDATA", str(HOME / "AppData" / "Local"))
         configs = [
             ("WorkBuddy", HOME / ".workbuddy" / "mcp.json", ["mcpServers"]),
             ("Claude Desktop", Path(appdata) / "Claude" / "claude_desktop_config.json", ["mcpServers"]),
@@ -41,9 +39,7 @@ def get_platform_configs():
             ("Trae IDE", Path(appdata) / "Trae" / "User" / "globalStorage" / "mcp.json", ["mcpServers"]),
         ]
         # VS Code settings - check common locations
-        vscode_settings = HOME / "AppData" / "Roaming" / "Code" / "User" / "settings.json"
-        if vscode_settings.exists():
-            configs.append(("Cline (VS Code)", vscode_settings, ["cline.mcpServers"]))
+        vscode_dir = Path(appdata) / "Code" / "User"
     else:
         # macOS / Linux
         configs = [
@@ -56,10 +52,15 @@ def get_platform_configs():
             # Trae IDE
             ("Trae IDE", HOME / "Library" / "Application Support" / "Trae" / "User" / "globalStorage" / "mcp.json", ["mcpServers"]),
         ]
-        vscode_settings = HOME / "Library" / "Application Support" / "Code" / "User" / "settings.json"
-        if vscode_settings.exists():
-            configs.append(("Cline (VS Code)", vscode_settings, ["cline.mcpServers"]))
+        base = (HOME / "Library" / "Application Support" if sys.platform == "darwin"
+                else Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config"))))
+        vscode_dir = base / "Code" / "User"
 
+    configs.append(("VS Code 用户", vscode_dir / "mcp.json", ["servers"]))
+    configs.append(("VS Code 当前工作区", Path.cwd() / ".vscode" / "mcp.json", ["servers"]))
+    if (vscode_dir / "settings.json").exists():
+        configs.append(("Cline (VS Code)", vscode_dir / "settings.json", ["cline.mcpServers"]))
+    configs.append(("Codex", HOME / ".codex" / "config.toml", ["mcp_servers"]))
     return configs
 
 
@@ -67,15 +68,22 @@ def check_platform(platform_name, config_path, json_path):
     """Check one platform for yanbot entry."""
     label = f"  [{platform_name}]"
     if not config_path.exists():
-        print(f"{label} Not installed (config not found)")
+        print(f"{label} 未找到配置文件")
         return None
 
-    with open(config_path, "r", encoding="utf-8") as f:
-        try:
-            config = json.load(f)
-        except json.JSONDecodeError as e:
-            print(f"{label} JSON parse error: {e}")
-            return False
+    try:
+        with open(config_path, "r", encoding="utf-8-sig") as f:
+            if config_path.suffix == ".toml":
+                import tomllib
+                config = tomllib.loads(f.read())
+            else:
+                config = json.load(f)
+    except ImportError:
+        print(f"{label} 检查 TOML 需要 Python 3.11+，当前无法核验")
+        return False
+    except (OSError, ValueError):
+        print(f"{label} 配置无法读取或格式不受支持")
+        return False
 
     # Navigate the JSON path (e.g. ["mcpServers"] or ["cline", "mcpServers"])
     node = config
@@ -83,118 +91,108 @@ def check_platform(platform_name, config_path, json_path):
         if isinstance(node, dict) and key in node:
             node = node[key]
         else:
-            print(f"{label} No yanbot entry (key '{key}' not found)")
+            print(f"{label} 未配置研Bot连接")
             return False
 
     if not isinstance(node, dict):
-        print(f"{label} No yanbot entry (expected object)")
+        print(f"{label} 配置格式无法核验")
         return False
 
     if YANBOT_KEY not in node:
-        print(f"{label} No yanbot entry")
+        print(f"{label} 未配置研Bot连接")
         return False
 
     entry = node[YANBOT_KEY]
+    if not isinstance(entry, dict):
+        print(f"{label} 配置格式无法核验")
+        return False
     url = entry.get("url", "")
     disabled = entry.get("disabled", False)
 
     if url != YANBOT_URL:
-        print(f"{label} URL mismatch: {url}")
+        print(f"{label} 服务地址与正式地址不符")
         return False
 
-    if disabled:
-        print(f"{label} Entry exists but disabled=true")
+    if disabled or entry.get("enabled") is False:
+        print(f"{label} 连接已停用")
         return False
 
-    print(f"{label} Config OK")
+    print(f"{label} 地址已配置，尚未验证授权")
     return True
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def check_connectivity():
-    """Check if the MCP endpoint is reachable via HTTP."""
-    print()
-    print("=" * 50)
-    print("Connectivity Check")
-    print("=" * 50)
-    print(f"  Target: {YANBOT_URL}")
-
+    """Unauthenticated checks never establish an MCP session."""
+    request = urllib.request.Request(YANBOT_URL, method="GET", headers={
+        "User-Agent": "yanbot-skill-check/2.0", "Accept": "text/event-stream",
+    })
     try:
-        import urllib.request
-        import urllib.error
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=10):
+            return "unexpected"
+    except urllib.error.HTTPError as error:
+        with error:
+            challenge = error.headers.get("WWW-Authenticate", "")
+            if error.code == 401:
+                if ('resource_metadata="https://api.yanbot.tech/.well-known/oauth-protected-resource/mcp"'
+                        in challenge and challenge.lower().startswith("bearer ")):
+                    return "waiting"
+                return "missing_metadata"
+            return "unexpected"
+    except OSError:
+        return "unreachable"
 
-        req = urllib.request.Request(
-            YANBOT_URL,
-            headers={"User-Agent": "yanbot-skill-check/1.0"},
-            method="GET"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                print(f"  Result: Endpoint reachable - HTTP {resp.status}")
-                return True
-        except urllib.error.HTTPError as e:
-            if e.code < 500:
-                print(f"  Result: Endpoint reachable - HTTP {e.code} (server responded)")
-                return True
-            else:
-                print(f"  Result: Server error - HTTP {e.code}")
-                return False
-        except urllib.error.URLError as e:
-            print(f"  Result: Connection failed - {e.reason}")
-            return False
-    except Exception as e:
-        print(f"  Result: Unexpected error - {e}")
-        return False
+
+def dashboard_receipt(port):
+    """Report only locally observed evidence. No secrets or authenticated traffic."""
+    if not 1 <= port <= 65535:
+        return "unknown"
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/verification",
+                                     headers={"X-Yanbot-Check": "1"})
+    try:
+        # Never route the loopback check through an environment proxy.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+        with opener.open(request, timeout=3) as response:
+            receipt = json.loads(response.read(1024))
+        if (isinstance(receipt, dict) and receipt.get("level") in ("listed", "queried")
+                and isinstance(receipt.get("at"), int) and 0 <= time.time() * 1000 - receipt["at"] < 900000):
+            return receipt["level"]
+    except (OSError, ValueError):
+        pass
+    return "unknown"
 
 
 def main():
-    print("=" * 50)
-    print("Yanbot MCP Multi-Platform Config Check")
-    print("=" * 50)
-    print()
-
-    configs = get_platform_configs()
-    results = {"ok": [], "not_found": [], "error": []}
-
-    for platform_name, config_path, json_path in configs:
-        status = check_platform(platform_name, config_path, json_path)
-        if status is True:
-            results["ok"].append(platform_name)
-        elif status is None:
-            results["not_found"].append(platform_name)
-        else:
-            results["error"].append(platform_name)
-
-    connectivity_ok = check_connectivity()
-
-    print()
-    print("=" * 50)
-    print("Summary")
-    print("=" * 50)
-
-    if results["ok"]:
-        print(f"  Configured OK: {', '.join(results['ok'])}")
-    if results["not_found"]:
-        print(f"  Not installed:  {', '.join(results['not_found'])}")
-    if results["error"]:
-        print(f"  Needs fix:      {', '.join(results['error'])}")
-
-    if connectivity_ok:
-        print(f"  Endpoint:       Reachable")
-    else:
-        print(f"  Endpoint:       UNREACHABLE - check network")
-
-    if results["ok"] and connectivity_ok:
-        print()
-        print("  All configured platforms are ready to use!")
-        sys.exit(0)
-    elif results["ok"] and not connectivity_ok:
-        print()
-        print("  Config is OK but endpoint is unreachable.")
-        print("  Check your network or VPN settings.")
-        sys.exit(1)
-    else:
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="分开检查研Bot配置、授权挑战与本地仪表盘回执")
+    parser.add_argument("--dashboard-port", type=int, help="检查正在运行的本机仪表盘近期验证回执")
+    options = parser.parse_args()
+    configured = [name for name, path, keys in get_platform_configs() if check_platform(name, path, keys)]
+    print("已发现配置 " + ("、".join(configured) if configured else "无，未配置或无法识别"))
+    print("未读取任何客户端的授权令牌，无法代替客户端核验其登录状态。")
+    state = check_connectivity()
+    print({
+        "waiting": "正式入口可达，未认证探测收到 401，等待官网授权。",
+        "missing_metadata": "入口可达，但 401 缺少正确的资源发现地址。",
+        "unexpected": "入口响应不符合授权协议，请检查地址或网关状态。",
+        "unreachable": "入口不可达，请检查网络。",
+    }[state])
+    if state != "waiting":
+        return 1
+    if options.dashboard_port is None:
+        return 2 if configured else 1
+    receipt = dashboard_receipt(options.dashboard_port)
+    print({
+        "listed": "本地仪表盘已授权并列出工具，尚未确认实际查询。",
+        "queried": "本地仪表盘已授权、列出工具且有成功查询回执。",
+        "unknown": "未取得唯一的近期仪表盘回执，请在本机页面授权并查询。",
+    }[receipt])
+    print("回执只反映当前仪表盘进程最近 15 分钟内的操作。其他客户端请分别实测。")
+    return {"unknown": 2, "listed": 3, "queried": 0}[receipt]
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
