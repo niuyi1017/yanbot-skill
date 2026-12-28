@@ -17,11 +17,11 @@
       <a href="data.html" class="nav-link active">数据查询</a>
     </nav>
     <div class="header-right">
-      <span id="badge" class="badge connecting">连接中…</span>
+      <span id="badge" class="badge connecting">检查授权…</span>
     </div>
   </header>
 
-  <div class="container">
+  <div class="container" hidden>
 
     <!-- Tab bar -->
     <div class="tab-bar">
@@ -91,20 +91,10 @@
             <input type="text" id="adj-subject" placeholder="如：081200" style="width:150px" maxlength="6">
           </div>
           <div class="form-group">
-            <label class="form-label">来源院校</label>
-            <input type="text" id="adj-src-school" placeholder="一志愿院校" style="width:150px">
-          </div>
-          <div class="form-group">
             <label class="form-label">年份</label>
             <select id="adj-year" style="width:100px">
-              <option value="">全部</option>
+              <option value="">最新年份</option>
             </select>
-          </div>
-          <div class="form-group" style="justify-content:flex-end">
-            <label class="form-label" style="visibility:hidden">a</label>
-            <label class="radio-label" style="white-space:nowrap">
-              <input type="checkbox" id="adj-cross"> 跨专业
-            </label>
           </div>
           <div style="display:flex;align-items:flex-end">
             <button id="adj-btn" class="btn btn-primary" disabled>搜索</button>
@@ -112,12 +102,10 @@
         </div>
       </div>
 
-      <div id="adj-dist"></div>
       <div class="result-header">
         <span class="result-count" id="adj-count"></span>
       </div>
       <div id="adj-results"></div>
-      <div id="adj-pagination"></div>
     </div>
 
   </div>
@@ -134,13 +122,23 @@
     });
 
     /* ══════════ Score tab state ══════════ */
-    const sc = { school: '', subject: '', year: '', level: '', form: '', minScore: null, sortBy: 'lowestScore', sortOrder: 'desc', page: 1 };
+    const sc = { school: '', subject: '', year: '', level: '', form: '', minScore: null, sortBy: 'lowestScore', sortOrder: 'desc' };
 
     let version;
     let requestId = 0;
-    const read = (tool, params) => YB.readAdmission(version, tool, params);
-    const stamp = () => version.legacy ? '历年院校数据' :
-      [version.releaseId,version.source,version.updatedAt?.slice(0,10)].filter(Boolean).join(' · ');
+    const read = async (tool, params) => {
+      const current = version;
+      const data = await YB.readAdmission(current, tool, params);
+      if (!current.releaseId) current.releaseId = data.releaseId;
+      if (current.releaseId !== data.releaseId) throw Object.assign(new Error('招生数据已更新'), { statusCode: 409 });
+      return data;
+    };
+    const stamp = data => [data.releaseId,version.source,version.updatedAt?.slice(0,10)].filter(Boolean).join(' · ');
+    const coverage = data => ' · 本次返回 ' + data.items.length + ' 个分组' +
+      (data.total == null ? '，总数未知' : '，匹配 ' + data.total + ' 个') +
+      (data.reason === 'YEAR_UNAVAILABLE' ? '。当前年份暂未覆盖' :
+        (!data.requestComplete || !data.allMatchedRead ? '。仅展示部分结果，请缩小范围' : '')) +
+      (data.sourceComplete !== true ? '。来源覆盖未确认，不能作为全量统计' : '');
 
     const SCORE_COLS = [
       { key: 'schoolName', label: '学校', fmt: v => YB.esc(v) },
@@ -164,7 +162,7 @@
       document.getElementById('sc-pagination').innerHTML = '';
       document.getElementById('sc-count').textContent = '';
 
-      const args = { pageSize: 20, pageNo: sc.page, sortBy: sc.sortBy, sortOrder: sc.sortOrder };
+      const args = { limit: 50, sortBy: sc.sortBy, sortOrder: sc.sortOrder };
       if (sc.school) args.schoolName = sc.school;
       if (sc.subject) {
         if (/^\d{4}[\dA-Z]{2}$/i.test(sc.subject.trim())) args.majorCode = sc.subject.trim();
@@ -176,30 +174,32 @@
       if (sc.minScore != null) args.minAdmissionScore = sc.minScore;
 
       try {
-        const data = await read('query_school_data_records', args);
+        const data = await read('query_school_scores', args);
         if (ticket !== requestId) return;
         const plan = version.defaultCatalogYear ? ' · ' + version.defaultCatalogYear + ' 年计划' : '';
         const year = data.year ? ' · ' + data.year + ' 年录取' : '';
-        document.getElementById('sc-count').textContent = stamp() + year + plan + ' · 共 ' + data.count + ' 条';
-        const rows = data.list.map(r => ({
+        document.getElementById('sc-count').textContent = stamp(data) + year + plan + coverage(data);
+        const rows = data.items.map(r => ({
           schoolName: r.school.name, level: r.school.tags?.join(' / '), subjectName: r.major.name,
           subjectCode: r.major.code, department: r.department, year: r.year, studyForm: r.studyForm,
           plannedCount: r.catalog?.plannedCount, firstChoiceAdmissions: r.firstChoice.admissionCount,
           adjustedAdmissions: r.adjustment.admissionCount, lowestScore: r.firstChoice.admissionScores.lowest,
           averageScore: r.firstChoice.admissionScores.average, highestScore: r.firstChoice.admissionScores.highest
         }));
-        const columns = version.legacy ? SCORE_COLS.filter(col => col.key !== 'plannedCount') : SCORE_COLS;
-        YB.renderTable(el, rows, columns, {
-          sortBy: sc.sortBy, sortOrder: sc.sortOrder,
-          emptyMsg: '未找到符合条件的分数线数据',
-          onSort(key) {
-            sc.sortOrder = (sc.sortBy === key && sc.sortOrder === 'desc') ? 'asc' : 'desc';
-            sc.sortBy = key; sc.page = 1; runScoreQuery();
-          },
-        });
-        YB.renderPagination(document.getElementById('sc-pagination'), { page: data.pageNo, totalPages: data.totalPages, total: data.count }, p => {
-          sc.page = p; runScoreQuery(); window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
+        function showPage(page) {
+          YB.renderTable(el, rows.slice((page - 1) * 20, page * 20), SCORE_COLS, {
+            sortBy: sc.sortBy, sortOrder: sc.sortOrder,
+            emptyMsg: '未找到符合条件的分数线数据',
+            onSort(key) {
+              sc.sortOrder = (sc.sortBy === key && sc.sortOrder === 'desc') ? 'asc' : 'desc';
+              sc.sortBy = key; runScoreQuery();
+            },
+          });
+          YB.renderPagination(document.getElementById('sc-pagination'), { page, totalPages: Math.ceil(rows.length / 20), total: rows.length }, p => {
+            showPage(p); window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+        }
+        showPage(1);
       } catch (err) {
         if (ticket !== requestId) return;
         if (retry && err.statusCode === 409) return loadOptions('scores');
@@ -215,7 +215,7 @@
       sc.form = document.querySelector('input[name="sc-form"]:checked')?.value || '';
       const ms = document.getElementById('sc-minscore').value;
       sc.minScore = ms ? Number(ms) : null;
-      sc.page = 1; runScoreQuery();
+      runScoreQuery();
     });
 
     /* ══════════ Adj tab state ══════════ */
@@ -225,28 +225,26 @@
     async function runAdjQuery(retry = true) {
       const ticket = ++adjustmentRequest;
       const el = document.getElementById('adj-results');
-      const dist = document.getElementById('adj-dist');
       YB.showLoading(el);
-      dist.innerHTML = '';
       document.getElementById('adj-count').textContent = '';
-      const base = {};
-      if (adj.school) base.targetSchoolName = adj.school;
-      if (adj.subject) base.targetSubjectCode = adj.subject;
-      if (adj.srcSchool) base.sourceSchoolName = adj.srcSchool;
+      const base = { limit: 50 };
+      if (adj.school) base.schoolName = adj.school;
+      if (adj.subject) base.majorCode = adj.subject;
       if (adj.year) base.year = Number(adj.year);
-      if (adj.cross) base.isCrossMajor = true;
       try {
-        const [schools, distribution] = await Promise.all([
-          read('aggregate_adjustments', { ...base, groupBy: 'targetSchool', metrics: ['count'], limit: 100 }),
-          read('aggregate_adjustments', { ...base, groupBy: 'scoreRange', metrics: ['count'] })
-        ]);
+        const data = await read('query_adjustments', base);
         if (ticket !== adjustmentRequest) return;
-        document.getElementById('adj-count').textContent = stamp() + ' · 历史汇总，最多展示 100 所院校';
-        YB.renderTable(el, schools.list, [
-          { key: 'label', label: '目标院校', fmt: (v,r) => YB.esc(v || r.key) },
-          { key: 'count', label: '调剂人数', fmt: YB.formatNum }
+        document.getElementById('adj-count').textContent = stamp(data) + ' · 历史调剂录取，不能推断当年缺额' + coverage(data);
+        YB.renderTable(el, data.items, [
+          { key: 'school', label: '目标院校', fmt: school => YB.esc(school?.name) },
+          { key: 'department', label: '院系' },
+          { key: 'major', label: '专业', fmt: major => YB.esc(major?.name) },
+          { key: 'year', label: '录取年份' },
+          { key: 'studyForm', label: '学习形式' },
+          { key: 'adjustment', label: '调剂录取人数', fmt: v => YB.formatNum(v?.admissionCount) },
+          { key: 'adjustment', label: '调剂最低分', fmt: v => YB.formatScore(v?.admissionScores?.lowest) },
+          { key: 'adjustment', label: '调剂均分', fmt: v => YB.formatScore(v?.admissionScores?.average) },
         ]);
-        renderDist(dist, distribution.list);
       } catch (err) {
         if (ticket !== adjustmentRequest) return;
         if (retry && err.statusCode === 409) return loadOptions('adj');
@@ -254,28 +252,10 @@
       }
     }
 
-    function renderDist(el, groups) {
-      if (!groups.length) return;
-      const max = Math.max(...groups.map(g => g.count || 0), 1);
-      const rows = groups.map(g => {
-        const pct = Math.max((g.count / max) * 100, 1).toFixed(1);
-        return `<div class="dist-row">
-      <span class="dist-label">${YB.esc(g.label || g.key || '')}</span>
-      <div class="dist-bar-wrap">
-        <div class="dist-bar" style="width:${pct}%"></div>
-        <span class="dist-count">${Number(g.count || 0).toLocaleString('zh-CN')}</span>
-      </div>
-    </div>`;
-      }).join('');
-      el.innerHTML = `<div class="dist-chart"><div class="dist-chart-title">分数段分布</div>${rows}</div>`;
-    }
-
     document.getElementById('adj-btn').addEventListener('click', () => {
       adj.school = document.getElementById('adj-school').value.trim();
       adj.subject = document.getElementById('adj-subject').value.trim();
-      adj.srcSchool = document.getElementById('adj-src-school').value.trim();
       adj.year = document.getElementById('adj-year').value;
-      adj.cross = document.getElementById('adj-cross').checked;
       runAdjQuery();
     });
 
@@ -283,18 +263,17 @@
     async function loadOptions(tab) {
       requestId++;
       adjustmentRequest++;
-      sc.page = 1;
       version = null;
       document.getElementById('sc-btn').disabled = true;
       document.getElementById('adj-btn').disabled = true;
-      for (const id of ['sc-results','sc-count','sc-pagination','adj-results','adj-count','adj-dist']) {
+      for (const id of ['sc-results','sc-count','sc-pagination','adj-results','adj-count']) {
         document.getElementById(id).textContent = '';
       }
       try {
-        version = await YB.admissionVersion();
+        version = YB.hasTool('get_admission_data_version') ? await YB.admissionVersion() : { availableYears: [] };
         for (const [id, choices, selected] of [
-          ['sc-year', version.availableYears, sc.year || version.defaultYear],
-          ['adj-year', version.availableYears, adj.year],
+          ['sc-year', version.availableYears || [], sc.year || version.defaultYear],
+          ['adj-year', version.availableYears || [], adj.year],
           ['sc-level', version.schoolLevels || [], sc.level]
         ]) {
           const select = document.getElementById(id);
@@ -305,8 +284,17 @@
         sc.year = document.getElementById('sc-year').value;
         sc.level = document.getElementById('sc-level').value;
         adj.year = document.getElementById('adj-year').value;
-        document.getElementById('sc-btn').disabled = false;
-        document.getElementById('adj-btn').disabled = false;
+        const scores = YB.hasTool('query_school_scores');
+        const adjustments = YB.hasTool('query_adjustments');
+        document.getElementById('sc-btn').disabled = !scores;
+        document.getElementById('adj-btn').disabled = !adjustments;
+        if (!scores) YB.showEmpty(document.getElementById('sc-results'), '当前授权不包含录取分析');
+        if (!adjustments) YB.showEmpty(document.getElementById('adj-results'), '当前授权不包含调剂查询');
+        if (!scores && adjustments) {
+          document.querySelector('[data-tab="adj"]').click();
+          return runAdjQuery(!tab);
+        }
+        if (!scores) return;
         if (tab === 'adj') return runAdjQuery(false);
         return runScoreQuery(!tab);
       } catch (err) {

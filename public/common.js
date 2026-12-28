@@ -39,61 +39,127 @@
     return `<span class="tag-chip" style="background:${bg};color:${color}">${YB.esc(label)}</span>`;
   };
 
-  YB.callTool = async function (tool, args) {
-    const res = await fetch('/api/call', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tool, args }),
-    });
-    const json = await res.json();
-    if (!json.ok || json.data?.error) {
-      throw Object.assign(new Error(json.error || json.data?.error || '数据查询失败'), {
-        statusCode: json.data?.statusCode || json.data?.code
-      });
-    }
-    return json.data;
+  let session;
+  const labels = {
+    waiting: '等待授权', pending: '正在等待官网确认', expired: '授权已失效',
+    denied: '已取消授权', unavailable: '授权服务暂不可用', ready: '已授权',
+  };
+  const names = { 'school:read': '院校', 'admissions:read': '招生目录', 'feeds:read': '公告',
+    'adjustment:read': '调剂', 'admissions:analyze': '录取分析', offline_access: '持续访问' };
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('yanbot-dashboard') : null;
+  if (channel) channel.onmessage = () => location.reload();
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  YB.hasTool = name => !!session?.tools.includes(name);
+  YB.link = value => {
+    try {
+      const url = new URL(value);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return YB.esc(url.href);
+    } catch {}
+    return '#';
   };
 
-  const legacy = data => data?.legacy === true && data.releaseId === null;
-  const published = data => data?.legacy !== true && /^R[1-9]\d*$/.test(data?.releaseId);
+  async function post(path, payload) {
+    const response = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, generation: session?.generation }) });
+    const body = await response.json();
+    if (response.status === 401 || (response.status === 409 && !body.error?.includes('招生'))) {
+      channel?.postMessage('changed');
+      location.reload();
+    }
+    if (!response.ok || !body.ok) throw Object.assign(new Error(body.error || '请求失败'), { statusCode: response.status });
+    return body;
+  }
 
+  YB.callTool = async function (tool, args) {
+    if (!session?.ready) throw new Error('请先前往研Bot授权');
+    if (!YB.hasTool(tool)) throw new Error('此项查询未获授权，请检查官网应用权限');
+    return (await post('call', { tool, args })).data;
+  };
+
+  const published = data => /^R[1-9]\d*$/.test(data?.releaseId) && !data.testOnly;
   YB.readAdmission = async function (version, tool, params = {}) {
-    if (!legacy(version) && !published(version)) throw new Error('尚未取得有效的招生数据版本');
-    const pin = legacy(version) ? { legacy: true } : { releaseId: version.releaseId };
+    const pin = version?.releaseId ? { releaseId: version.releaseId } : {};
     const data = await YB.callTool(tool, { ...params, ...pin });
-    if (legacy(version) ? !legacy(data) : !published(data) || data.releaseId !== version.releaseId) {
+    if (!published(data) || (pin.releaseId && pin.releaseId !== data.releaseId)) {
       throw Object.assign(new Error('招生数据已更新'), { statusCode: 409 });
     }
     return data;
   };
 
-  YB.admissionVersion = async function (retry = true) {
+  YB.admissionVersion = async function () {
     const meta = await YB.callTool('get_admission_data_version', {});
-    if (published(meta)) return meta;
-    if (!legacy(meta)) throw new Error('招生版本暂不可用，请稍后重试');
-    try {
-      const previous = await YB.readAdmission(meta, 'get_school_data_meta');
-      return { ...previous, availableYears: previous.years, catalogYears: [] };
-    } catch (error) {
-      if (retry && error.statusCode === 409) return YB.admissionVersion(false);
-      throw error;
-    }
+    if (!published(meta)) throw new Error('招生版本暂不可用，请稍后重试');
+    return meta;
   };
 
   YB.pollStatus = function (badgeEl, onReady) {
-    let called = false;
+    const container = document.querySelector('.container');
+    const panel = document.createElement('section');
+    panel.className = 'auth-panel';
+    panel.setAttribute('aria-live', 'polite');
+    const title = document.createElement('strong');
+    const info = document.createElement('span');
+    const buttons = document.createElement('div');
+    panel.append(title, info, buttons);
+    if (container) { container.hidden = true; container.before(panel); }
+    else document.body.prepend(panel);
+    const button = (text, action, primary = false) => {
+      const el = document.createElement('button');
+      el.className = 'btn btn-sm ' + (primary ? 'btn-primary' : 'btn-ghost');
+      el.textContent = text;
+      el.onclick = async () => {
+        if (action === 'reload') return location.reload();
+        buttons.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        if (container) container.hidden = true;
+        try {
+          const result = await post(action, {});
+          channel?.postMessage('changed');
+          if (action === 'login') location.assign(result.url);
+          else location.reload();
+        } catch (error) {
+          info.textContent = error.message;
+          buttons.replaceChildren();
+          button('返回仪表盘', 'reload');
+        }
+      };
+      buttons.appendChild(el);
+    };
     async function check() {
       try {
-        const j = await (await fetch('/api/status')).json();
-        if (j.ready) {
-          badgeEl.className = 'badge ready'; badgeEl.textContent = '已连接';
-          if (!called) { called = true; onReady && onReady(); }
-        } else {
-          badgeEl.className = 'badge connecting'; badgeEl.textContent = '连接中…';
-          setTimeout(check, 2000);
+        const response = await fetch('/api/status', { cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const state = await response.json();
+        if (session && session.generation !== state.generation) return location.reload();
+        if (!session || session.status !== state.status) {
+          session = state;
+          badgeEl.className = 'badge ' + (state.ready ? 'ready' : 'connecting');
+          badgeEl.textContent = labels[state.status];
+          buttons.replaceChildren();
+          panel.classList.toggle('authorized', state.ready);
+          title.textContent = state.ready ? '可用权限' : '研Bot 本地仪表盘';
+          if (state.ready) {
+            info.textContent = state.scopes.map(s => names[s]).join(' · ');
+            button('切换账号或权限', 'login');
+            button('退出并撤销授权', 'logout');
+            if (container) container.hidden = false;
+            onReady?.();
+          } else {
+            info.textContent = state.status === 'pending' ? '请在官网完成确认。已关闭授权页时可以取消本次请求。'
+              : (state.status === 'waiting' ? '' : labels[state.status] + '。') +
+              '访问院校、公告和招生数据前，请在研Bot官网登录或注册并选择允许查询的范围。无需安装教师工作台。';
+            if (state.status === 'pending') button('取消本次请求', 'cancel');
+            else button('前往研Bot授权', 'login', true);
+          }
         }
+        // Only local state is polled. Login and reconnection are never triggered here.
+        if (state.ready || state.status === 'pending') setTimeout(check, 5000);
       } catch {
-        badgeEl.className = 'badge error'; badgeEl.textContent = '服务异常';
+        badgeEl.className = 'badge error';
+        badgeEl.textContent = '本地服务异常';
+        if (container) container.hidden = true;
+        info.textContent = '请确认仪表盘服务正在运行。';
+        buttons.replaceChildren();
+        button('重新检查', 'reload');
       }
     }
     check();
@@ -149,7 +215,7 @@
 
     const tbodyRows = rows.map(row => {
       const cells = colDefs.map(c => {
-        let val = c.fmt ? c.fmt(row[c.key], row) : (row[c.key] ?? '—');
+        let val = c.fmt ? c.fmt(row[c.key], row) : YB.esc(row[c.key] ?? '—');
         return `<td class="${c.cls||''}">${val}</td>`;
       }).join('');
       return `<tr>${cells}</tr>`;
@@ -174,7 +240,7 @@
     const wrap = document.createElement('div');
     wrap.className = 'pagination';
     wrap.innerHTML = `
-      <span class="pagination-info">共 ${total.toLocaleString('zh-CN')} 条，第 ${page} / ${totalPages} 页</span>
+      <span class="pagination-info">共 ${YB.formatNum(total)} 条，第 ${YB.formatNum(page)} / ${YB.formatNum(totalPages)} 页</span>
       <div class="pagination-btns">
         <button class="btn btn-ghost btn-sm prev-btn" ${page<=1?'disabled':''}>← 上一页</button>
         <button class="btn btn-ghost btn-sm next-btn" ${page>=totalPages?'disabled':''}>下一页 →</button>

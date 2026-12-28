@@ -17,11 +17,11 @@
       <a href="data.html" class="nav-link">数据查询</a>
     </nav>
     <div class="header-right">
-      <span id="badge" class="badge connecting">连接中…</span>
+      <span id="badge" class="badge connecting">检查授权…</span>
     </div>
   </header>
 
-  <div class="container">
+  <div class="container" hidden>
     <div class="sidebar-layout">
 
       <!-- ── Sidebar ── -->
@@ -216,15 +216,15 @@
 
     function feedCard(item) {
       const tags = (item.tags || []).map(t => YB.renderTagChip(t)).join('');
-      const src = YB.esc(item.feedMeta?.title || '');
+      const src = YB.esc(item.task?.title || '');
       const date = YB.formatDate(item.isoDate);
       return `
     <div class="feed-item">
-      <a href="${YB.esc(item.link || '#')}" target="_blank" rel="noopener" class="feed-title">${YB.esc(item.title || '无标题')}</a>
+      <a href="${YB.link(item.link)}" target="_blank" rel="noopener" class="feed-title">${YB.esc(item.title || '无标题')}</a>
       <div class="feed-meta">
         ${src ? `<span class="feed-source">${src}</span>` : ''}
         ${date ? `<span>${date}</span>` : ''}
-        <a href="${YB.esc(item.link || '#')}" target="_blank" rel="noopener" class="feed-link">查看原文 ↗</a>
+        <a href="${YB.link(item.link)}" target="_blank" rel="noopener" class="feed-link">查看原文 ↗</a>
       </div>
       ${tags ? `<div class="feed-tags">${tags}</div>` : ''}
     </div>`;
@@ -232,6 +232,7 @@
 
     /* ── Startup ── */
     YB.pollStatus(document.getElementById('badge'), () => {
+      if (!YB.hasTool('query_feeds')) return YB.showError(document.getElementById('feed-results'), '当前授权不包含公告查询');
       document.getElementById('search-btn').disabled = false;
       runQuery();
     });
